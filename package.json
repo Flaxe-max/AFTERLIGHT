@@ -1,0 +1,23 @@
+{
+  "name": "afterlight",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "cap:sync": "npm run build && node prepare-ios.mjs && cap sync ios",
+    "standalone": "npm run build && node standalone.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.1",
+    "@capacitor/ios": "^6.2.1",
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.1",
+    "typescript": "~5.7.3",
+    "vite": "^6.0.7"
+  }
+}

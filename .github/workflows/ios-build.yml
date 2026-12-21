@@ -1,0 +1,43 @@
+name: Afterlight iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Create or configure the native project
+        run: node prepare-ios.mjs
+      - run: npx cap sync ios
+      - name: Build for physical iOS devices
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/AfterlightBuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned application
+        run: |
+          APP="$RUNNER_TEMP/AfterlightBuild/Build/Products/Release-iphoneos/App.app"
+          test -s "$APP/App"
+          test -s "$APP/public/index.html"
+          plutil -lint "$APP/Info.plist"
+          mkdir -p Payload
+          ditto "$APP" Payload/App.app
+          ditto -c -k --keepParent Payload Afterlight-unsigned.ipa
+          unzip -tq Afterlight-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Afterlight-unsigned
+          path: Afterlight-unsigned.ipa
+          if-no-files-found: error

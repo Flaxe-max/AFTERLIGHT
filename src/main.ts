@@ -50,7 +50,7 @@ function unlock() {
     AudioManager.play('intro')
   }
 }
-for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.addEventListener(ev, unlock, { capture: true, passive: true })
+for (const ev of ['touchstart', 'pointerdown', 'touchend', 'keydown', 'click']) window.addEventListener(ev, unlock, { capture: true, passive: true })
 window.addEventListener('contextmenu', e => e.preventDefault())
 
 let sceneReady = false

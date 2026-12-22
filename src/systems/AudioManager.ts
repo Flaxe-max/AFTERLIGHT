@@ -50,20 +50,24 @@ export class AudioManager {
   private static master: GainNode
   private static musicBus: GainNode
   private static filter: BiquadFilterNode
-  private static restorePct = 0
   private static sfxBus: GainNode
   private static buffers = new Map<string, AudioBuffer>()
   private static loading = new Set<string>()
+  private static failed = new Set<string>()
   private static activeMusic: MusicKey = 'menu'
   private static currentSrc?: { key: MusicKey; src: AudioBufferSourceNode; gain: GainNode }
+  private static htmlAudio?: { key: MusicKey; el: HTMLAudioElement }
   private static silentIntro = false
   private static eventLift = false
+  private static unlocked = false
   private static lastCoinAt = 0
 
   static unlock() {
+    this.unlocked = true
     try {
-      if (!this.ctx) {
-        const c = (this.ctx = new AudioContext())
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!this.ctx && AC) {
+        const c = (this.ctx = new AC())
         this.master = c.createGain()
         const limiter = c.createDynamicsCompressor()
         this.master.connect(limiter).connect(c.destination)
@@ -71,38 +75,58 @@ export class AudioManager {
         this.sfxBus = c.createGain()
         this.filter = c.createBiquadFilter()
         this.filter.type = 'lowpass'
-        this.filter.frequency.value = 1400
+        this.filter.frequency.value = 5200
         this.musicBus.connect(this.filter).connect(this.master)
         this.sfxBus.connect(this.master)
         this.mix(true)
-        this.lazyLoad('sfx:intro', sfxUrls.intro)
-        this.lazyLoad('music:' + this.activeMusic, musicUrls[this.activeMusic])
+        void this.lazyLoad('sfx:intro', sfxUrls.intro)
+        void this.lazyLoad('music:' + this.activeMusic, musicUrls[this.activeMusic])
+        void this.lazyLoad('music:dist0', musicUrls.dist0)
         document.addEventListener('visibilitychange', () => {
-          if (document.hidden) void c.suspend().catch(() => {})
-          else void c.resume().catch(() => {})
+          if (document.hidden) {
+            void c.suspend().catch(() => {})
+            if (this.htmlAudio) this.htmlAudio.el.pause()
+          } else {
+            void c.resume().then(() => this.ensureMusic()).catch(() => {})
+            if (this.htmlAudio && SaveManager.get().music && !this.silentIntro) void this.htmlAudio.el.play().catch(() => {})
+          }
         })
       }
-      if (this.ctx.state !== 'running') {
-        void this.ctx.resume().then(() => this.ensureMusic()).catch(() => {})
+      if (this.ctx) {
+        // 1-sample silent buffer unlock for iOS WKWebView / Safari
+        try {
+          const b = this.ctx.createBuffer(1, 1, 22050)
+          const s = this.ctx.createBufferSource()
+          s.buffer = b
+          s.connect(this.ctx.destination)
+          s.start(0)
+        } catch {}
+        if (this.ctx.state !== 'running') {
+          void this.ctx.resume().then(() => this.ensureMusic()).catch(() => this.ensureMusic())
+        } else {
+          this.ensureMusic()
+        }
       } else {
         this.ensureMusic()
       }
     } catch {
-      /* Audio restricted */
+      this.ensureMusic()
     }
   }
 
   private static async lazyLoad(id: string, url: string) {
-    if (!this.ctx || this.buffers.has(id) || this.loading.has(id)) return
+    if (!this.ctx || this.buffers.has(id) || this.loading.has(id) || this.failed.has(id)) return
     this.loading.add(id)
     try {
       const r = await fetch(url)
-      if (!r.ok) return
-      const buf = await this.ctx.decodeAudioData(await r.arrayBuffer())
+      if (!r.ok) throw new Error('http ' + r.status)
+      const ab = await r.arrayBuffer()
+      const buf = await this.ctx.decodeAudioData(ab)
       this.buffers.set(id, buf)
       if (id === 'music:' + this.activeMusic) this.ensureMusic()
     } catch {
-      /* Offline / file:// fallback */
+      this.failed.add(id)
+      if (id === 'music:' + this.activeMusic) this.ensureHtmlMusic()
     } finally {
       this.loading.delete(id)
     }
@@ -113,10 +137,9 @@ export class AudioManager {
   }
 
   static setRestoreLevel(pct: number) {
-    this.restorePct = pct
     if (!this.ctx || !this.filter) return
-    const f = 900 * Math.pow(20, Math.min(1, pct / 100))
-    this.filter.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.6)
+    const f = 4200 * Math.pow(4.6, Math.min(1, pct / 100))
+    this.filter.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.5)
   }
 
   static setEventActive(active: boolean) {
@@ -126,14 +149,27 @@ export class AudioManager {
     }
   }
 
+  private static targetMusicVol() {
+    const s = SaveManager.get()
+    if (this.silentIntro || !s.music) return 0
+    const lift = this.eventLift ? 1.12 : 1
+    return Math.min(1, (s.master / 100) * (s.musicLevel / 100) * lift)
+  }
+
   static mix(snap = false) {
+    const s = SaveManager.get()
+    if (this.htmlAudio) {
+      const v = this.targetMusicVol()
+      this.htmlAudio.el.volume = v
+      if (v <= 0.001) this.htmlAudio.el.pause()
+      else if (this.unlocked && this.htmlAudio.el.paused) void this.htmlAudio.el.play().catch(() => {})
+    }
     const c = this.ctx
     if (!c) return
-    const s = SaveManager.get()
     const t = c.currentTime
     const set = (p: AudioParam, v: number, tau = 0.03) => (snap ? p.setValueAtTime(v, t) : p.setTargetAtTime(v, t, tau))
     set(this.master.gain, s.master / 100)
-    const lift = this.eventLift ? 1.15 : 1
+    const lift = this.eventLift ? 1.12 : 1
     set(this.musicBus.gain, !this.silentIntro && s.music ? Math.min(1, (s.musicLevel / 100) * lift) : 0, 0.09)
     set(this.sfxBus.gain, s.sfx ? s.effectsLevel / 100 : 0)
   }
@@ -141,33 +177,63 @@ export class AudioManager {
   static intro(active: boolean) {
     this.silentIntro = active
     this.mix()
+    if (!active) this.ensureMusic()
   }
 
   static setMusic(key: MusicKey) {
     if (this.activeMusic !== key) {
       this.activeMusic = key
       void this.lazyLoad('music:' + key, musicUrls[key])
-      this.ensureMusic()
     }
+    this.ensureMusic()
     this.mix()
   }
 
+  private static stopHtmlMusic() {
+    if (this.htmlAudio) {
+      try { this.htmlAudio.el.pause(); this.htmlAudio.el.currentTime = 0 } catch {}
+      this.htmlAudio = undefined
+    }
+  }
+
+  private static ensureHtmlMusic() {
+    if (!this.unlocked || this.silentIntro || !SaveManager.get().music) return
+    if (this.htmlAudio?.key === this.activeMusic) {
+      this.htmlAudio.el.volume = this.targetMusicVol()
+      if (this.htmlAudio.el.paused) void this.htmlAudio.el.play().catch(() => {})
+      return
+    }
+    this.stopHtmlMusic()
+    const el = new Audio(musicUrls[this.activeMusic])
+    el.loop = true
+    el.preload = 'auto'
+    el.volume = this.targetMusicVol()
+    this.htmlAudio = { key: this.activeMusic, el }
+    void el.play().catch(() => {})
+  }
+
   private static ensureMusic() {
+    if (this.silentIntro || !SaveManager.get().music) return
     const c = this.ctx
-    if (!c || c.state !== 'running' || this.silentIntro || !SaveManager.get().music) return
+    if (!c || this.failed.has('music:' + this.activeMusic)) {
+      this.ensureHtmlMusic()
+      return
+    }
+    if (c.state !== 'running') return
     if (this.currentSrc?.key === this.activeMusic) return
     const buf = this.buffers.get('music:' + this.activeMusic)
     if (!buf) {
       void this.lazyLoad('music:' + this.activeMusic, musicUrls[this.activeMusic])
       return
     }
+    this.stopHtmlMusic()
     const t = c.currentTime
     if (this.currentSrc) {
       const old = this.currentSrc
       old.gain.gain.setTargetAtTime(0, t, 0.28)
       window.setTimeout(() => {
         try { old.src.stop() } catch {}
-      }, 800)
+      }, 850)
     }
     const src = c.createBufferSource()
     src.buffer = buf

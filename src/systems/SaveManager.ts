@@ -93,8 +93,8 @@ export function defaultSave(): AfterlightSave {
     quality: 'high',
     language: 'en',
     skipIntro: false,
-    master: 80,
-    musicLevel: 58,
+    master: 85,
+    musicLevel: 76,
     effectsLevel: 82,
   }
 }

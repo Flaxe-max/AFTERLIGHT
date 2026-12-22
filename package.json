@@ -11,6 +11,7 @@
     "standalone": "npm run build && node standalone.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^6.2.4",
     "@capacitor/core": "^6.2.1",
     "@capacitor/ios": "^6.2.1",
     "phaser": "^3.90.0"

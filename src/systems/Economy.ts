@@ -1,11 +1,20 @@
 import { businesses, type BusinessDef } from '../data/businesses'
+import { cityGoals } from '../data/collections'
 import { districts } from '../data/districts'
 import { managers } from '../data/managers'
 import { upgrades } from '../data/upgrades'
-import { quests } from '../data/collections'
-import { SaveManager, tr, type AfterlightSave } from './SaveManager'
+import { SaveManager, type AfterlightSave } from './SaveManager'
 
 export type BuyMode = 1 | 10 | 25 | 'MAX'
+
+export type CityEventKind = 'outage' | 'drone' | 'convoy' | 'patron' | 'lamp' | 'investor' | 'visitor'
+export interface ActiveCityEvent {
+  kind: CityEventKind
+  startAt: number
+  expiresAt: number
+  worldX: number
+  businessId?: string
+}
 
 export interface OfflineBreakdown {
   elapsedSec: number
@@ -13,6 +22,9 @@ export interface OfflineBreakdown {
   tampered: boolean
   totalEarned: number
   bonusMult: number
+  citizensReturned: number
+  categories: Record<string, number>
+  milestonesReached: string[]
   items: { name: [string, string]; earned: number }[]
 }
 
@@ -37,6 +49,20 @@ export function fmtDuration(sec: number): string {
 }
 
 export class Economy {
+  static currentEvent: ActiveCityEvent | null = null
+  static boostedBizId: string | null = null
+  static boostedUntil = 0
+  static lastEventSpawn = Date.now() - 12000
+  static worldWidth = 900
+
+  static forceEvent(kind: CityEventKind) {
+    const s = SaveManager.get()
+    const now = Date.now()
+    const owned = businesses.filter(b => b.district === s.activeDistrict && (s.businesses[b.id]?.level || 0) > 0)
+    const target = owned[Math.floor(Math.random() * owned.length)]
+    this.currentEvent = { kind, startAt: now, expiresAt: now + 40000, worldX: 160 + Math.random() * Math.max(100, this.worldWidth - 320), businessId: kind === 'outage' || kind === 'patron' ? target?.id : undefined }
+  }
+
   static getUpgradeCost(id: string): number {
     const def = upgrades.find(u => u.id === id)!
     const lvl = SaveManager.get().upgrades[id] || 0
@@ -63,13 +89,18 @@ export class Economy {
     return mode
   }
 
+  static getRestoreStepCost(districtIdx: number, s: AfterlightSave): number {
+    const invested = s.restorationInvested[districtIdx] || 0
+    const base = Math.max(60, districts[districtIdx].unlockCost * 0.015 || 80)
+    return Math.round(base * Math.pow(1.65, invested))
+  }
+
   static getGlobalMultipliers(s: AfterlightSave) {
-    // Flux Core gives +15% per core, Research gives x1.5 per rank
     const fluxMult = 1 + s.fluxCore * 0.15
+    const repMult = 1 + s.reputation * 0.005
     const resMult = Math.pow(1.5, s.upgrades.res_global || 0)
     const bizYieldMult = Math.pow(1.45, s.upgrades.biz_yield || 0)
 
-    // Restored district permanent bonuses
     let restoreMult = 1
     let restoreSpeedMult = 1
     let restoreOfflineMult = 1
@@ -86,20 +117,26 @@ export class Economy {
       }
     }
 
-    const goldenMult = Date.now() < s.goldenHourUntil ? 2.5 : 1
-    const qolMgrBonus = (s.upgrades.qol_mgr_all || 0) > 0 ? 1.15 : 1
+    const now = Date.now()
+    const goldenMult = now < s.goldenHourUntil ? 2.5 : 1
+    const nightMarketMult = now < s.nightMarketUntil ? 1.5 : 1
 
-    // Global manager effects
     let globalSpeedMult = 1
     let offlineMgrMult = 1
     let restoreBonusMult = 1
     let prestigeMgrMult = 1
+    let eventBonusMult = 1
     const catMult: Record<string, number> = { street: 1, energy: 1, tech: 1, transit: 1, landmark: 1 }
 
     for (const m of managers) {
       const mLvl = s.managers[m.id] || 0
       if (mLvl <= 0) continue
       const scale = 1 + (mLvl - 1) * 0.2
+      const talent = s.managerTalents[m.id]
+      if (talent === 'offline') offlineMgrMult *= 1.25
+      if (talent === 'restore') restoreBonusMult *= 1.2
+      if (talent === 'events') eventBonusMult *= 1.35
+
       if (m.id === 'mgr_garage') globalSpeedMult *= 1 + 0.22 * scale
       if (m.bonusKind === 'offline') offlineMgrMult *= 1 + 0.25 * scale
       if (m.bonusKind === 'restore') restoreBonusMult *= 1 + 0.3 * scale
@@ -111,6 +148,7 @@ export class Economy {
 
     return {
       fluxMult,
+      repMult,
       resMult,
       bizYieldMult: bizYieldMult * restoreUpgradeMult,
       restoreMult,
@@ -118,11 +156,12 @@ export class Economy {
       restoreOfflineMult,
       restoreFluxMult,
       goldenMult,
-      qolMgrBonus,
+      nightMarketMult,
       globalSpeedMult,
       offlineMgrMult,
       restoreBonusMult,
       prestigeMgrMult,
+      eventBonusMult,
       catMult,
     }
   }
@@ -130,14 +169,14 @@ export class Economy {
   static getBusinessStats(b: BusinessDef, s: AfterlightSave) {
     const st = s.businesses[b.id]
     const level = st?.level || 0
-    if (level <= 0) return { level: 0, payout: 0, cycleSec: b.cycleSec, automated: false, perSec: 0, mult: 1 }
+    if (level <= 0) return { level: 0, payout: 0, cycleSec: b.cycleSec, automated: false, perSec: 0, mult: 1, outaged: false }
 
+    const outaged = this.currentEvent?.kind === 'outage' && this.currentEvent.businessId === b.id
     const g = this.getGlobalMultipliers(s)
     const mgr = managers.find(m => m.businessId === b.id)
     const mgrLvl = mgr ? s.managers[mgr.id] || 0 : 0
     const automated = mgrLvl > 0
 
-    // Milestone bonuses at Lv 10, 25, 50, 100, 200
     let milestone = 1
     if (level >= 10) milestone *= 2
     if (level >= 25) milestone *= 2
@@ -147,16 +186,27 @@ export class Economy {
 
     const autoBonus = automated ? Math.pow(1.35, s.upgrades.biz_auto || 0) * (1 + (mgrLvl - 1) * 0.3) : 1
     const mgrIncomeBonus = mgr && mgrLvl > 0 && mgr.bonusKind === 'income' ? 1.5 * (1 + (mgrLvl - 1) * 0.25) : 1
+
+    const now = Date.now()
+    const convoyMult = this.boostedBizId === b.id && now < this.boostedUntil ? 2.5 : 1
+    const patronMult = 1
+    const rainyMult = now < s.rainyUntil ? (b.id === 'coffee' || b.id === 'farm' || b.id === 'moss' ? 1.8 : b.id === 'lemon' ? 0.8 : 1) : 1
+
     const mult =
       g.fluxMult *
+      g.repMult *
       g.resMult *
       g.bizYieldMult *
       g.restoreMult *
       g.goldenMult *
+      g.nightMarketMult *
       g.catMult[b.category] *
       milestone *
       autoBonus *
-      mgrIncomeBonus
+      mgrIncomeBonus *
+      convoyMult *
+      patronMult *
+      rainyMult
 
     const speedDiv =
       Math.pow(1.087, s.upgrades.biz_speed || 0) *
@@ -164,10 +214,10 @@ export class Economy {
       g.globalSpeedMult *
       (mgr && mgrLvl > 0 && mgr.bonusKind === 'speed' ? 1.18 : 1)
 
-    const cycleSec = Math.max(0.18, b.cycleSec / speedDiv)
+    const cycleSec = Math.max(0.22, b.cycleSec / speedDiv)
     const payout = b.baseIncome * level * mult
-    const perSec = automated ? payout / cycleSec : 0
-    return { level, payout, cycleSec, automated, perSec, mult }
+    const perSec = automated && !outaged ? payout / cycleSec : 0
+    return { level, payout, cycleSec, automated, perSec, mult, outaged }
   }
 
   static getTotalPerSec(s: AfterlightSave): number {
@@ -183,9 +233,12 @@ export class Economy {
   static getDistrictProgress(districtIdx: number, s: AfterlightSave) {
     const def = districts[districtIdx]
     const totalLevels = businesses.filter(b => b.district === districtIdx).reduce((acc, b) => acc + (s.businesses[b.id]?.level || 0), 0)
-    const pct = Math.min(100, Math.round((totalLevels / def.restoreTarget) * 100))
+    const investedPts = (s.restorationInvested[districtIdx] || 0) * 18
+    const decoPts = (s.decorations[districtIdx]?.length || 0) * 12
+    const combined = totalLevels + investedPts + decoPts
+    const pct = Math.min(100, Math.round((combined / def.restoreTarget) * 100))
     const stars = pct >= 100 ? 3 : pct >= 65 ? 2 : pct >= 30 ? 1 : 0
-    return { totalLevels, target: def.restoreTarget, pct, stars }
+    return { totalLevels: combined, target: def.restoreTarget, pct, stars }
   }
 
   static getCityRestorePercent(s: AfterlightSave): number {
@@ -197,14 +250,39 @@ export class Economy {
     const g = this.getGlobalMultipliers(s)
     const raw = Math.floor(Math.sqrt(Math.max(0, s.runEarned) / 25000))
     const totalRestored = Object.keys(s.restoredDistricts).length * 2
-    const gained = Math.floor((raw + totalRestored) * g.prestigeMgrMult * g.restoreFluxMult)
-    return Math.max(0, gained - s.fluxCore > 0 ? gained : raw > 0 ? raw : 0)
+    return Math.max(0, Math.floor((raw + totalRestored) * g.prestigeMgrMult * g.restoreFluxMult))
   }
 
-  static tick(dtSec: number): { collected: number } {
+  static maybeSpawnEvent(s: AfterlightSave) {
+    const now = Date.now()
+    if (this.currentEvent && now > this.currentEvent.expiresAt) {
+      this.currentEvent = null
+    }
+    if (this.currentEvent || now - this.lastEventSpawn < 24000) return
+
+    const activeBiz = businesses.filter(b => b.district === s.activeDistrict && (s.businesses[b.id]?.level || 0) > 0)
+    if (activeBiz.length === 0) return
+
+    this.lastEventSpawn = now
+    const roll = Math.random()
+    const kinds: CityEventKind[] = ['outage', 'drone', 'convoy', 'lamp', 'investor', 'visitor', 'patron']
+    if (roll < 0.8) {
+      let k = kinds[Math.floor(Math.random() * kinds.length)]
+      if (k === 'outage' && activeBiz.length < 2) k = 'drone'
+      this.forceEvent(k)
+    } else if (roll < 0.9) {
+      s.nightMarketUntil = now + 60000
+    } else {
+      s.rainyUntil = now + 45000
+    }
+  }
+
+  static tick(dtSec: number): { collected: number; completedIds: string[] } {
     const s = SaveManager.get()
     let collected = 0
+    const completedIds: string[] = []
     const autoCollect = (s.upgrades.qol_autocollect || 0) > 0
+    this.maybeSpawnEvent(s)
 
     for (const dIdx of s.unlockedDistricts) {
       for (const b of businesses) {
@@ -212,6 +290,7 @@ export class Economy {
         const st = s.businesses[b.id]
         if (!st || st.level <= 0) continue
         const info = this.getBusinessStats(b, s)
+        if (info.outaged) continue
         if (info.automated) st.running = true
         if (!st.running) continue
 
@@ -221,6 +300,7 @@ export class Economy {
           st.progress = info.automated ? st.progress - cycles : 0
           if (!info.automated) st.running = false
           const earned = info.payout * cycles
+          completedIds.push(b.id)
           if (info.automated || autoCollect) {
             s.cash += earned
             s.totalEarned += earned
@@ -233,14 +313,13 @@ export class Economy {
       }
     }
 
-    // Update district restore stars dynamically
     for (const dIdx of s.unlockedDistricts) {
       const p = this.getDistrictProgress(dIdx, s)
       if (p.stars > (s.restoredDistricts[dIdx] || 0)) {
         s.restoredDistricts[dIdx] = p.stars
       }
     }
-    return { collected }
+    return { collected, completedIds }
   }
 
   static collectAll(): number {
@@ -264,20 +343,19 @@ export class Economy {
   static computeOfflineReport(): OfflineBreakdown | null {
     const s = SaveManager.get()
     const now = Date.now()
-    // Clock tampering detection
     if (now < s.lastSeen - 5000 || now < s.maxClockSeen - 5000) {
-      return { elapsedSec: 0, cappedSec: 0, tampered: true, totalEarned: 0, bonusMult: 1, items: [] }
+      return { elapsedSec: 0, cappedSec: 0, tampered: true, totalEarned: 0, bonusMult: 1, citizensReturned: 0, categories: {}, milestonesReached: [], items: [] }
     }
     const elapsedSec = Math.floor((now - s.lastSeen) / 1000)
     if (elapsedSec < 30) return null
 
     const g = this.getGlobalMultipliers(s)
     const maxHours = 12 + (s.upgrades.res_offline || 0) * 3
-    const maxSec = maxHours * 3600
-    const cappedSec = Math.min(elapsedSec, maxSec)
+    const cappedSec = Math.min(elapsedSec, maxHours * 3600)
     const offlineYieldMult = (1 + (s.upgrades.res_offline || 0) * 0.25) * g.offlineMgrMult * g.restoreOfflineMult * 0.85
 
     const items: { name: [string, string]; earned: number }[] = []
+    const categories: Record<string, number> = {}
     let totalEarned = 0
     for (const b of businesses) {
       if (!s.unlockedDistricts.includes(b.district)) continue
@@ -286,28 +364,30 @@ export class Economy {
       const earned = info.perSec * cappedSec * offlineYieldMult
       if (earned > 0) {
         totalEarned += earned
+        categories[b.category] = (categories[b.category] || 0) + earned
         items.push({ name: b.name, earned })
       }
     }
 
     if (totalEarned <= 0) return null
     items.sort((a, b) => b.earned - a.earned)
-    return { elapsedSec, cappedSec, tampered: false, totalEarned, bonusMult: offlineYieldMult, items: items.slice(0, 6) }
+    const citizensReturned = Math.max(4, Math.min(450, Math.round((cappedSec / 180) * (1 + Object.keys(s.restoredDistricts).length))))
+    const milestonesReached = districts
+      .filter(d => s.unlockedDistricts.includes(d.index) && this.getDistrictProgress(d.index, s).pct >= 30)
+      .map(d => d.name[s.language === 'tr' ? 1 : 0])
+
+    return { elapsedSec, cappedSec, tampered: false, totalEarned, bonusMult: offlineYieldMult, citizensReturned, categories, milestonesReached, items: items.slice(0, 6) }
   }
 
-  static isQuestReady(qKey: (typeof quests)[number]['checkKey'], s: AfterlightSave): boolean {
-    const hired = Object.values(s.managers).filter(v => v > 0).length
-    const maxBizLvl = Math.max(0, ...Object.values(s.businesses).map(b => b.level))
-    const restoredCount = Object.values(s.restoredDistricts).filter(v => v >= 1).length
-    const fullLight = districts.some(d => this.getDistrictProgress(d.index, s).pct >= 100)
-    if (qKey === 'first_mgr') return hired >= 1
-    if (qKey === 'auto5') return hired >= 5
-    if (qKey === 'lv25') return maxBizLvl >= 25
-    if (qKey === 'restore1') return restoredCount >= 1
-    if (qKey === 'offline1000') return s.offlineSecondsTotal >= 1000
-    if (qKey === 'reboot1') return s.reboots >= 1
-    if (qKey === 'full_light') return fullLight
-    if (qKey === 'rate1m') return this.getTotalPerSec(s) >= 1_000_000
+  static isGoalReady(goalId: (typeof cityGoals)[number]['id'], s: AfterlightSave): boolean {
+    if (goalId === 'g_market_light') return this.getDistrictProgress(0, s).pct >= 100
+    if (goalId === 'g_night_train') return (s.businesses.metro?.level || 0) > 0
+    if (goalId === 'g_lost_bots') return s.eventsResolved >= 3
+    if (goalId === 'g_biz_chain') return businesses.filter(b => b.district === 0 && (s.businesses[b.id]?.level || 0) > 0).length >= 6
+    if (goalId === 'g_mgr_story') return Object.keys(s.managerTalents).length >= 1
+    if (goalId === 'g_rooftop') return (s.businesses.farm?.level || 0) > 0
+    if (goalId === 'g_tower_power') return (s.businesses.tower?.level || 0) > 0
+    if (goalId === 'g_restore_any') return s.unlockedDistricts.length >= 2
     return false
   }
 

@@ -1,3 +1,5 @@
+import type { ManagerTalent } from '../data/managers'
+
 export interface BusinessState {
   level: number
   progress: number // 0..1
@@ -11,22 +13,29 @@ export interface AfterlightSave {
   totalEarned: number
   runEarned: number
   fluxCore: number
+  reputation: number
   reboots: number
   activeDistrict: number
   unlockedDistricts: number[]
-  restoredDistricts: Record<number, number> // district index -> stars (1..3)
+  restoredDistricts: Record<number, number>
+  restorationInvested: Record<number, number> // manual restoration steps per district
+  restoredCinematics: number[]
+  decorations: Record<number, string[]>
   businesses: Record<string, BusinessState>
-  managers: Record<string, number> // managerId -> level (0 = unhired, 1+ = hired)
+  managers: Record<string, number>
+  managerTalents: Record<string, ManagerTalent>
   upgrades: Record<string, number>
   cosmeticsOwned: string[]
   equippedCosmetics: Record<string, string>
   questsClaimed: string[]
-  achievements: string[]
+  eventsResolved: number
   offlineSecondsTotal: number
   goldenHourUntil: number
   goldenHourCooldownUntil: number
-  dailyRestoreDone: string // YYYY-MM-DD
-  weeklyProjectProgress: number
+  nightMarketUntil: number
+  rainyUntil: number
+  dailyRestoreDone: string
+  tutorialDone: boolean
   lastSeen: number
   maxClockSeen: number
   // Settings
@@ -46,29 +55,36 @@ const KEY = 'feware-afterlight-save'
 export function defaultSave(): AfterlightSave {
   const now = Date.now()
   return {
-    version: 1,
-    cash: 15,
-    totalEarned: 15,
-    runEarned: 15,
+    version: 3,
+    cash: 18,
+    totalEarned: 18,
+    runEarned: 18,
     fluxCore: 0,
+    reputation: 0,
     reboots: 0,
     activeDistrict: 0,
     unlockedDistricts: [0],
     restoredDistricts: {},
+    restorationInvested: {},
+    restoredCinematics: [],
+    decorations: {},
     businesses: {
       lemon: { level: 1, progress: 0, running: false, banked: 0 },
     },
     managers: {},
+    managerTalents: {},
     upgrades: {},
     cosmeticsOwned: ['av_founder', 'thm_cyber'],
     equippedCosmetics: { avatar: 'av_founder', theme: 'thm_cyber' },
     questsClaimed: [],
-    achievements: [],
+    eventsResolved: 0,
     offlineSecondsTotal: 0,
     goldenHourUntil: 0,
     goldenHourCooldownUntil: 0,
+    nightMarketUntil: 0,
+    rainyUntil: 0,
     dailyRestoreDone: '',
-    weeklyProjectProgress: 0,
+    tutorialDone: false,
     lastSeen: now,
     maxClockSeen: now,
     music: true,
@@ -97,16 +113,22 @@ export class SaveManager {
             this.mem = {
               ...base,
               ...parsed,
-              version: 1,
+              version: 3,
+              restoredCinematics: Array.isArray(parsed.restoredCinematics)
+                ? parsed.restoredCinematics
+                : Object.entries(parsed.restoredDistricts || {}).filter(([, v]) => (v as number) >= 3).map(([k]) => Number(k)),
               businesses: { ...base.businesses, ...(parsed.businesses || {}) },
               managers: { ...(parsed.managers || {}) },
+              managerTalents: { ...(parsed.managerTalents || {}) },
               upgrades: { ...(parsed.upgrades || {}) },
               restoredDistricts: { ...(parsed.restoredDistricts || {}) },
+              restorationInvested: { ...(parsed.restorationInvested || {}) },
+              decorations: { ...(parsed.decorations || {}) },
               equippedCosmetics: { ...base.equippedCosmetics, ...(parsed.equippedCosmetics || {}) },
               unlockedDistricts: Array.isArray(parsed.unlockedDistricts) && parsed.unlockedDistricts.length ? parsed.unlockedDistricts : [0],
               cosmeticsOwned: Array.isArray(parsed.cosmeticsOwned) ? parsed.cosmeticsOwned : base.cosmeticsOwned,
               questsClaimed: Array.isArray(parsed.questsClaimed) ? parsed.questsClaimed : [],
-              achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+              tutorialDone: typeof parsed.tutorialDone === 'boolean' ? parsed.tutorialDone : (Number(parsed.totalEarned) || 0) > 50,
             }
           } else {
             this.mem = base
@@ -129,7 +151,7 @@ export class SaveManager {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.mem))
     } catch {
-      /* Memory fallback in restricted mode */
+      /* Memory fallback in private mode */
     }
   }
 
@@ -152,11 +174,15 @@ export class SaveManager {
       this.mem = {
         ...base,
         ...parsed,
-        version: 1,
+        version: 3,
+        restoredCinematics: Array.isArray(parsed.restoredCinematics) ? parsed.restoredCinematics : [],
         businesses: { ...base.businesses, ...parsed.businesses },
         managers: parsed.managers || {},
+        managerTalents: parsed.managerTalents || {},
         upgrades: parsed.upgrades || {},
         restoredDistricts: parsed.restoredDistricts || {},
+        restorationInvested: parsed.restorationInvested || {},
+        decorations: parsed.decorations || {},
       }
       this.persist()
       return true

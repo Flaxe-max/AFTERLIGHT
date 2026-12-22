@@ -22,20 +22,37 @@ export const cosmetics: CosmeticDef[] = [
   { id: 'snd_lofi',    kind: 'sound',    name: ['Moonline Echo Pack', 'Ay Işığı Ambiyansı'],unlockHint: ['Complete 5 Quests', '5 Görev Tamamla'],          color: '#ffd85c', fluxCost: 3 },
 ]
 
-export interface QuestDef {
+export interface DecorationDef {
   id: string
   name: [string, string]
-  rewardFlux: number
-  checkKey: 'first_mgr' | 'lv25' | 'restore1' | 'offline1000' | 'auto5' | 'reboot1' | 'full_light' | 'rate1m'
+  desc: [string, string]
+  costCash: number
+  repGain: number
+  color: string
 }
 
-export const quests: QuestDef[] = [
-  { id: 'q_mgr1',      name: ['Hire your first manager', 'İlk yöneticini işe al'],                 rewardFlux: 1, checkKey: 'first_mgr' },
-  { id: 'q_lv25',      name: ['Level a business to 25', 'Bir işletmeyi seviye 25 yap'],            rewardFlux: 2, checkKey: 'lv25' },
-  { id: 'q_auto5',     name: ['Automate 5 businesses at once', 'Aynı anda 5 işletmeyi otomatikleştir'], rewardFlux: 2, checkKey: 'auto5' },
-  { id: 'q_restore1',  name: ['Restore your first district', 'İlk bölgeyi restore et'],             rewardFlux: 3, checkKey: 'restore1' },
-  { id: 'q_off1000',   name: ['Accumulate 1000s offline time', '1000 saniye offline gelir biriktir'], rewardFlux: 2, checkKey: 'offline1000' },
-  { id: 'q_rate1m',    name: ['Reach 1M cash / sec', '1 milyon gelir / saniye seviyesine ulaş'],   rewardFlux: 4, checkKey: 'rate1m' },
-  { id: 'q_reboot1',   name: ['Perform your first City Reboot', 'İlk City Reboot’u yap'],           rewardFlux: 5, checkKey: 'reboot1' },
-  { id: 'q_full_light',name: ['Fully illuminate a district (100%)', 'Bir bölgeyi tamamen ışıklandır (%100)'], rewardFlux: 5, checkKey: 'full_light' },
+export const decorations: DecorationDef[] = [
+  { id: 'dec_lanterns', name: ['Street Neon Arches', 'Sokak Neon Kemerleri'], desc: ['Illuminates street walkways (+15 Rep)', 'Sokak yürüyüş yollarını aydınlatır (+15 İtibar)'], costCash: 180, repGain: 15, color: '#3ef6ff' },
+  { id: 'dec_trees',    name: ['Lumen Canopy Trees', 'Işıltılı Ağaçlar'],     desc: ['Glowing bioluminescent street flora (+25 Rep)', 'Işıldayan sokak ağaçları (+25 İtibar)'], costCash: 2500, repGain: 25, color: '#4dffab' },
+  { id: 'dec_holo',     name: ['Hologram Sky Signs', 'Hologram Gökyüzü Panosu'], desc: ['Adds floating district banners (+40 Rep)', 'Gökyüzü hologram tabelaları ekler (+40 İtibar)'], costCash: 32000, repGain: 40, color: '#c47bff' },
+  { id: 'dec_fountain', name: ['Prism Light Plaza', 'Prizma Işık Meydanı'],    desc: ['Reflective civic light sculpture (+70 Rep)', 'Şehir ışık heykeli kurar (+70 İtibar)'], costCash: 450000, repGain: 70, color: '#ffd85c' },
+]
+
+export interface CityGoalDef {
+  id: string
+  name: [string, string]
+  hint: [string, string]
+  rewardFlux: number
+  rewardRep: number
+}
+
+export const cityGoals: CityGoalDef[] = [
+  { id: 'g_market_light', name: ['Illuminate the Market', 'Pazarı Tamamen Aydınlat'],      hint: ['Reach 100% Restoration in Afterlight Market', 'Afterlight Pazarında %100 restorasyona ulaş'], rewardFlux: 3, rewardRep: 35 },
+  { id: 'g_night_train',  name: ['Start the First Night Train', 'İlk Gece Trenini Çalıştır'], hint: ['Unlock Metro Energy Station', 'Metro Enerji İstasyonunu aç'],                               rewardFlux: 2, rewardRep: 25 },
+  { id: 'g_lost_bots',    name: ['Find & Repair Lost Drones', 'Kayıp Droneları Onar'],      hint: ['Resolve 3 city events in the skyline', 'Şehirdeki 3 olayı çöz'],                            rewardFlux: 2, rewardRep: 30 },
+  { id: 'g_biz_chain',    name: ['Build a Business Chain', 'Bir İşletme Zincirini Tamamla'], hint: ['Own 6 active businesses in one district', 'Bir bölgede 6 işletme aç'],                        rewardFlux: 2, rewardRep: 20 },
+  { id: 'g_mgr_story',    name: ['Unlock a Manager Story', 'Bir Yöneticinin Hikayesini Aç'], hint: ['Hire & specialize a manager with a talent', 'Bir yönetici tutup uzmanlık seç'],              rewardFlux: 1, rewardRep: 20 },
+  { id: 'g_rooftop',      name: ['Discover Rooftop Flora', 'Gizli Çatı Bahçesini Keşfet'],   hint: ['Unlock Rooftop Farm above the neon alleys', 'Neon sokakların üstünde Çatı Bahçesini aç'],   rewardFlux: 2, rewardRep: 25 },
+  { id: 'g_tower_power',  name: ['Power Afterlight Tower', 'Afterlight Kulesine Enerji Ver'],hint: ['Unlock Afterlight Tower in District 1', '1. bölgede Afterlight Kulesini aç'],              rewardFlux: 4, rewardRep: 50 },
+  { id: 'g_restore_any',  name: ['Restore a District Sector', 'Bir Şehir Bölgesini Restore Et'],hint: ['Unlock a 2nd city district', '2. şehir bölgesinin kilidini aç'],                         rewardFlux: 3, rewardRep: 40 },
 ]

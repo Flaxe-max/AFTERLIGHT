@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 
 if (!existsSync('ios/App/App.xcodeproj')) {
@@ -32,4 +32,10 @@ if (existsSync(screen)) {
       .replace(' image="Splash"', '')
       .replace('systemColor="systemBackgroundColor"', 'white="0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"')
   )
+}
+
+const iconSrc = 'src/assets/app-icon-1024.png'
+const iconDst = base + 'Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'
+if (existsSync(iconSrc) && existsSync(base + 'Assets.xcassets/AppIcon.appiconset')) {
+  copyFileSync(iconSrc, iconDst)
 }
